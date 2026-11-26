@@ -7,3 +7,4 @@ data/*.json
 data/yahoo_internal_cache/
 outputs/
 *.zip
+NOTE.md
