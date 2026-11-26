@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+data/*.parquet
+data/*.json
+data/yahoo_internal_cache/
+outputs/
