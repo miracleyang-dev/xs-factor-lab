@@ -4,4 +4,8 @@ __pycache__/
 .pytest_cache/
 data/
 outputs/
-NOTE.md
+
+*.md
+!README.md
+!README.zh-CN.md
+!VALIDATION.md
