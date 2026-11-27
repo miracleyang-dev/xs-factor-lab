@@ -2,9 +2,6 @@
 .venvkto/
 __pycache__/
 .pytest_cache/
-data/*.parquet
-data/*.json
-data/yahoo_internal_cache/
+data/
 outputs/
-*.zip
 NOTE.md

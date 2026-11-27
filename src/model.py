@@ -1,4 +1,4 @@
-"""Purged chronological rolling Ridge fits; all learned scaling is train-only."""
+"""按时间滚动拟合 Ridge，标准化参数仅用训练窗口估计。"""
 from __future__ import annotations
 import logging
 import numpy as np
@@ -13,12 +13,10 @@ LOGGER = logging.getLogger(__name__)
 def walk_forward(factors: dict[str, pd.DataFrame], labels: pd.DataFrame,
                  train_days: int = 252, refit_days: int = 21,
                  alpha: float = 10.0, min_samples: int = 500) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Predict 21-day blocks from a trailing 252-session training window.
+    """从因子宽表和收益标签生成滚动样本外预测及拟合审计。
 
-    At close t, the last known open-to-open label is y[t-2], ending at open t.
-    Fit starts at train_days+1: indices [t-252-1, t-1) contain 252 dates.
-    The estimator is held fixed for the next block; only current-date features
-    are presented to predict. Loops are over refits, never individual samples.
+    信号日 t 收盘时，最近已兑现的标签是 t−2，其收益结束于 t 日开盘。
+    训练窗口包含截至 t−2 的 train_days 个信号日。模型在随后 refit_days 个交易日内保持固定。
     """
     if train_days < 2 or refit_days < 1 or alpha <= 0:
         raise ValueError('Invalid walk-forward parameters.')
@@ -30,8 +28,12 @@ def walk_forward(factors: dict[str, pd.DataFrame], labels: pd.DataFrame,
         lo, hi = t - train_days - 1, t - 1
         x_train, y_train = cube[lo:hi].reshape(-1, cube.shape[-1]), y[lo:hi].reshape(-1)
         valid = np.isfinite(x_train).all(axis=1) & np.isfinite(y_train)
+
+        # 用清洗后的股票日样本数衡量窗口是否可拟合，跳过的预测块保留缺失。
         if valid.sum() < min_samples:
             continue
+
+        # 每次重训都重新估计缩放参数，预处理与模型只接触这一窗口的训练样本。
         estimator = make_pipeline(StandardScaler(), Ridge(alpha=alpha))
         estimator.fit(x_train[valid], y_train[valid])
         stop = min(t + refit_days, len(labels) - 1)

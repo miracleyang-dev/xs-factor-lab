@@ -13,8 +13,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt --index-url https://pypi.org/simple
 # 离线验证全流程：模拟数据，不代表真实投资表现
 .\.venv\Scripts\python.exe run_pipeline.py --demo
-# 真实行情：首次联网下载，以后复用 parquet
-.\.venv\Scripts\python.exe run_pipeline.py
+# 美股和 A 股分别运行，后续复用各自的 parquet 缓存
+.\.venv\Scripts\python.exe run_pipeline.py --market us
+.\.venv\Scripts\python.exe run_pipeline.py --market cn
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -27,13 +28,15 @@ macOS/Linux 使用 `python3 -m venv .venv`，后续把 `.\.venv\Scripts\python.e
 .\.venv\Scripts\python.exe run_pipeline.py --start 2022-01-01 --end 2025-12-31 --train-days 252 --refit-days 21 --ridge-alpha 10 --fee-bps 5 --slippage-bps 5
 ```
 
-Yahoo 可能限流、封锁、修订历史数据或个别标的下载失败。代码重试后会明确报错，不会悄悄切换成模拟行情。外部行情服务的可用性无法由 Python 环境保证；无需 Yahoo 登录凭据。数据使用须遵守供应商条款。
+`--provider auto` 默认先试 Yahoo，失败后使用 Nasdaq；也可用 `--provider yahoo` 或 `--provider nasdaq` 固定来源。真实行情下载失败会报错，不会切换成模拟数据。运行元数据记录实际来源和价格调整口径。数据使用须遵守供应商条款。
+
+`--market us` 是默认入口，使用 NYSE 日历和美股股票池，产物保存到 `outputs/real/`。`--market cn` 单独使用上交所交易日历和腾讯后复权 OHLC，默认研究沪深两市 30 只固定样本股，产物保存到 `outputs/a_share/`。A 股多空收益用于信号评估。账本未建模 T+1 卖出约束、涨跌停成交、融券可用性和借券费、最低佣金、过户费及卖出印花税。
 
 ## 项目结构
 
 ```text
 data/                 请求参数哈希命名的 parquet 缓存与来源 JSON
-src/data_loader.py    NYSE 日历、Yahoo 数据、校验、原始量与成交额代理
+src/data_loader.py    NYSE 日历、Yahoo/Nasdaq 行情、校验、原始量与成交额代理
 src/factors.py        宽表六因子、次日开盘标签
 src/preprocess.py     MAD、Z-score、批量 OLS 残差
 src/evaluator.py      Spearman RankIC、ICIR、五分组
@@ -42,7 +45,8 @@ src/backtest.py       资产维度向量运算、现金与持仓递推、冻结�
 run_pipeline.py       全流程、指标、图表和审计日志
 tests/                防泄露、持仓账本、缺失数据等行为测试
 outputs/demo/         明确标记 SYNTHETIC 的软件验证产物
-outputs/yahoo/        真实行情研究产物
+outputs/real/         美股真实行情研究产物
+outputs/a_share/      A 股真实行情研究产物
 requirements.txt     核心运行依赖与测试依赖
 ```
 
@@ -50,7 +54,7 @@ requirements.txt     核心运行依赖与测试依赖
 
 内置 50 只高流动性科技/大盘股**候选固定名单**，见 `DEFAULT_TICKERS`；不声称它们是全市场历史上每一天成交最活跃的前 50。严格历史“流动性前 50”需要可追溯的全市场上市/退市和时点成分库，再用当时可见的滞后成交额排序；Yahoo 固定名单无法满足这个额外数据要求。因此本项目存在幸存者偏差与事后选股偏差，不能用于宣称无偏的可投资策略业绩。`--tickers` 支持替换为自行审核的时点股票池；当前接口是固定名单，不提供动态成分管理。
 
-下载 `auto_adjust=False`，同时保留 raw Open/High/Low/Close、Adj Close 和 Volume。调整系数为 `Adj Close / Close`，据此计算 adjusted OHLC。日成交额代理为 `raw Close × Yahoo Volume`，不是逐笔交易额，也不是真实换手率（缺少流通股数）。成交量按 Yahoo 原样保存；供应商可能对拆股历史量作修订，不能把它当作交易所未经修订的逐笔原始量。
+Yahoo 来源下载 `auto_adjust=False`，保留 raw Open/High/Low/Close、Adj Close 和 Volume，并按 `Adj Close / Close` 计算 adjusted OHLC。Nasdaq 来源提供拆股调整后的 OHLCV，但接口没有股息复权收盘价，代码令 `Adj Close = Close`，因此 Nasdaq 口径的收益不含现金分红。实际来源和调整口径会写入运行元数据。日成交额代理为 `raw Close × Volume`，不是逐笔交易额，也不是真实换手率（缺少流通股数）。供应商成交量可能被修订，不能当作交易所未经修订的逐笔原始量。
 
 使用 NYSE 交易日历重建完整日期轴，不填充 OHLCV，不 `bfill`。上市前、停牌、无量、异常 OHLC 或下载缺口保留缺失，因子滚动窗口默认要求完整观察。回测仅用已有持仓的历史最近开盘价估值；没有报价时不成交，恢复报价后一次计入跳变。永久退市/终止报价缺少清算或退市收益时，无法正确还原损失，末日冻结持仓数写入元数据，结果必须人工复核。价格缺失不能仅凭 Yahoo 分辨停牌还是下载错误。
 
@@ -135,7 +139,7 @@ $$T_t=\frac{\sum_i|\Delta q_{t,i}|O_{t,i}}{NAV^{pre}_t},\qquad Cost_t=\sum_i|\De
 
 运行 `--demo` 后可查看 `outputs/demo/portfolio_nav.png`（模拟数据，非真实业绩）。
 
-验证记录见 [VALIDATION.md](VALIDATION.md)。仓库不预填任何未经实际运行的真实行情收益数字。
+真实行情验证与换手率、Ridge 正则化对比见 [VALIDATION.md](VALIDATION.md)。
 
 ## 官方接口参考
 

@@ -1,1 +1,1 @@
-"""Cross-sectional alpha research with explicit observation/execution clocks."""
+"""提供按观测时点和执行时点建模的截面因子研究模块。"""

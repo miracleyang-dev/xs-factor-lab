@@ -11,10 +11,9 @@ Windows PowerShell, from the project root:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt --index-url https://pypi.org/simple
-# Offline software demonstration; synthetic data, not investment performance
 .\.venv\Scripts\python.exe run_pipeline.py --demo
-# Real Yahoo data; subsequent runs reuse parquet caches
-.\.venv\Scripts\python.exe run_pipeline.py
+.\.venv\Scripts\python.exe run_pipeline.py --market us
+.\.venv\Scripts\python.exe run_pipeline.py --market cn
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -25,14 +24,15 @@ On macOS/Linux, use `python3 -m venv .venv` and replace the interpreter path wit
 .\.venv\Scripts\python.exe run_pipeline.py --start 2022-01-01 --end 2025-12-31 --train-days 252 --refit-days 21 --ridge-alpha 10 --fee-bps 5 --slippage-bps 5
 ```
 
-Allow roughly 300 trading days and at least 10 instruments. `--tickers` accepts a custom fixed universe; `--output` changes the output directory. Download failures raise errors rather than silently switching to synthetic data. Refresh failures or loss of cached dates preserve the previous cache. Yahoo availability and data use are subject to provider restrictions.
+Allow roughly 300 trading days and at least 10 instruments. `--tickers` accepts a custom fixed universe, and `--output` changes the output directory. The default `--market us` uses the NYSE calendar and Yahoo with a Nasdaq fallback. Use `--provider yahoo` or `--provider nasdaq` to select one US source. `--market cn` uses the Shanghai trading calendar and Tencent daily bars for Shanghai and Shenzhen A shares. Source, universe, calendar and default output path are selected independently for each market. Real-data failures raise errors. Refresh failures or loss of cached dates preserve the previous cache.
 
 ## Project layout
 
 | Path | Purpose |
 |---|---|
 | `run_pipeline.py` | Pipeline, metrics, plots and audit logs |
-| `src/data_loader.py` | NYSE calendar, Yahoo data, validation and caching |
+| `src/data_loader.py` | Market calendars, Yahoo/Nasdaq data, validation and caching |
+| `src/ashare.py` | Tencent A-share daily bars |
 | `src/factors.py` | Six factors and forward opening-price labels |
 | `src/preprocess.py` | MAD clipping, standardization and OLS residuals |
 | `src/evaluator.py` | RankIC, ICIR and quintile returns |
@@ -41,7 +41,8 @@ Allow roughly 300 trading days and at least 10 instruments. `--tickers` accepts 
 | `tests/` | Causality, accounting and missing-data tests |
 | `data/` | Generated parquet caches and source metadata |
 | `outputs/demo/` | Synthetic demonstration artifacts |
-| `outputs/yahoo/` | Real-data artifacts, when available |
+| `outputs/real/` | US real-market artifacts |
+| `outputs/a_share/` | A-share research artifacts |
 | `VALIDATION.md` | Historical validation record (Chinese) |
 
 Generated data and outputs are excluded from Git.
@@ -89,9 +90,11 @@ Asset calculations are vectorized; exact self-financing accounting uses a chrono
 
 The default 50-stock technology/large-cap candidate list is fixed, not a historical top-50 liquidity universe. Survivorship and hindsight selection bias remain. Custom tickers do not implement dynamic historical membership.
 
-Downloads retain raw OHLC, adjusted close and volume with `auto_adjust=False`. Adjusted OHLC uses adjusted close / raw close. Dollar volume is a proxy, not transaction-level value or free-float turnover. Vendor volume and adjusted histories may be revised; this is not a point-in-time archive.
+Yahoo downloads retain raw OHLC, adjusted close and volume with `auto_adjust=False`. Nasdaq supplies split-adjusted OHLCV without a dividend-adjusted close, so Nasdaq runs set adjusted close equal to close and report price returns excluding cash dividends. The selected source and adjustment basis are recorded in run metadata. Dollar volume is a proxy, not transaction-level value or free-float turnover. Vendor volume and adjusted histories may be revised; this is not a point-in-time archive.
 
-The NYSE calendar defines the date axis. OHLCV is not forward/backfilled; rolling factors require complete observations. Unquoted holdings are frozen and valued at their last available open; resumed quotes realize price jumps. Permanent delistings without liquidation data cannot be reconstructed reliably. Review frozen holdings in metadata; Yahoo gaps alone cannot distinguish suspensions from download errors.
+Each market uses its own exchange calendar. OHLCV is not forward/backfilled; rolling factors require complete observations. Unquoted holdings are frozen and valued at their last available open; resumed quotes realize price jumps. Permanent delistings without liquidation data cannot be reconstructed reliably. Review frozen holdings and data gaps in run metadata.
+
+The A-share default is a fixed 30-stock sample. Its theoretical long/short returns are for signal evaluation. The ledger does not model T+1 sell eligibility, fills at daily price limits, short-borrow availability or fees, sell-side stamp duty, transfer fees, or minimum brokerage commissions.
 
 Borrow availability/fees, cash interest, margin rules, taxes, partial fills and realistic market impact are omitted. Adjusted opening prices approximate total returns rather than explicit dividend cash accounting. Results do not establish executable investment performance.
 
@@ -99,9 +102,9 @@ Borrow availability/fees, cash interest, margin rules, taxes, partial fills and 
 
 Runs generate metrics/configuration/source/package JSON, walk-forward audit and daily NAV/cost/turnover/exposure CSV, prediction/factor/weight parquet, factor IC/quintile CSV, and charts for cumulative IC, quintiles, portfolio NAV, drawdown and turnover. After a demo run, inspect `outputs/demo/portfolio_nav.png`.
 
-Reports should identify source, period, universe, missing data, prediction start, training windows, IC statistics, gross/net performance, costs, turnover, frozen holdings and limitations.
+Reports should identify source, price-adjustment basis, period, universe, missing data, prediction start, training windows, IC statistics, gross/net performance, costs, turnover, frozen holdings and limitations.
 
-The [historical validation record](VALIDATION.md) reports 11 passing tests and a completed synthetic run. Real Yahoo downloads failed in that validation; real-market performance was not established. Synthetic results validate software behavior only. The [Chinese version](README.zh-CN.md) includes expanded formulas and accounting details.
+See the [validation record and real-data Ridge sensitivity table](VALIDATION.md) for tested market/date scopes, turnover and gross/net results. The [Chinese version](README.zh-CN.md) includes expanded formulas and accounting details.
 
 ## References
 
